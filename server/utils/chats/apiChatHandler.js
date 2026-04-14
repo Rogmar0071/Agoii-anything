@@ -9,6 +9,7 @@ const {
   recentChatHistory,
   grepAllSlashCommands,
 } = require("./index");
+const { promptWithMemories } = require("../memories");
 const {
   EphemeralAgentHandler,
   EphemeralEventListener,
@@ -388,9 +389,16 @@ async function chatSync({
 
   // Compress & Assemble message to ensure prompt passes token limit with room for response
   // and build system messages based on inputs and history.
+  const systemPrompt = await promptWithMemories({
+    systemPrompt: await chatPrompt(workspace, user),
+    userId: user?.id ?? null,
+    workspaceId: workspace.id,
+    prompt: message,
+    rawHistory,
+  });
   const messages = await LLMConnector.compressMessages(
     {
-      systemPrompt: await chatPrompt(workspace, user),
+      systemPrompt,
       userPrompt: message,
       contextTexts,
       chatHistory,
@@ -748,9 +756,16 @@ async function streamChat({
 
   // Compress & Assemble message to ensure prompt passes token limit with room for response
   // and build system messages based on inputs and history.
+  const streamSystemPrompt = await promptWithMemories({
+    systemPrompt: await chatPrompt(workspace, user),
+    userId: user?.id ?? null,
+    workspaceId: workspace.id,
+    prompt: message,
+    rawHistory,
+  });
   const messages = await LLMConnector.compressMessages(
     {
-      systemPrompt: await chatPrompt(workspace, user),
+      systemPrompt: streamSystemPrompt,
       userPrompt: message,
       contextTexts,
       chatHistory,

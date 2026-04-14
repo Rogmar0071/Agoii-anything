@@ -43,6 +43,7 @@ const SystemSettings = {
     "feature_flags",
     "meta_page_title",
     "meta_page_favicon",
+    "memory_enabled",
   ],
   supportedFields: [
     "logo_filename",
@@ -73,6 +74,9 @@ const SystemSettings = {
 
     // Hub settings
     "hub_api_key",
+
+    // Memory/Personalization
+    "memory_enabled",
   ],
   validations: {
     footer_data: (updates) => {
@@ -280,6 +284,9 @@ const SystemSettings = {
       JWTSecret: !!process.env.JWT_SECRET,
       StorageDir: process.env.STORAGE_DIR,
       MultiUserMode: await this.isMultiUserMode(),
+      MemoryEnabled:
+        (await this.getValueOrFallback({ label: "memory_enabled" }, "off")) ===
+        "on",
       DisableTelemetry: process.env.DISABLE_TELEMETRY || "false",
 
       // --------------------------------------------------------
