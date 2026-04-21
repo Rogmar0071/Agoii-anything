@@ -1,0 +1,328 @@
+import { useEffect, useState } from "react";
+import { useParams, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import Sidebar from "@/components/SettingsSidebar";
+import { isMobile } from "react-device-detect";
+import {
+  ArrowLeft,
+  ChatText,
+  Brain,
+  Wrench,
+  File,
+} from "@phosphor-icons/react";
+import ScheduledJobs from "@/models/scheduledJobs";
+import usePolling from "@/hooks/usePolling";
+import showToast from "@/utils/toast";
+import paths from "@/utils/paths";
+import renderMarkdown from "@/utils/chat/markdown";
+import CollapsibleSection from "./components/CollapsibleSection";
+import ToolCallCard from "./components/ToolCallCard";
+import GeneratedFileCard from "./components/GeneratedFileCard";
+
+const STATUS_COLORS = {
+  completed: "text-green-400 light:text-green-600",
+  failed: "text-red-400 light:text-red-600",
+  timed_out: "text-orange-400 light:text-orange-600",
+  running: "text-yellow-400 light:text-yellow-600",
+  queued: "text-blue-400 light:text-blue-600",
+};
+
+export default function RunDetailPage() {
+  const { t } = useTranslation();
+  const { id, runId } = useParams();
+  const navigate = useNavigate();
+  const [loading, setLoading] = useState(true);
+  const [run, setRun] = useState(null);
+  const [job, setJob] = useState(null);
+  const [continuing, setContinuing] = useState(false);
+
+  useEffect(() => {
+    fetchRun();
+  }, [runId]);
+
+  const fetchRun = async () => {
+    const data = await ScheduledJobs.getRun(runId);
+    setRun(data.run);
+    setJob(data.job);
+    setLoading(false);
+
+    if (data.run && !data.run.readAt) {
+      ScheduledJobs.markRunRead(runId);
+    }
+  };
+
+  const isNonTerminal = run?.status === "running" || run?.status === "queued";
+  // Poll every 3s while a run is in progress so the trace/status updates live.
+  // Stops automatically once the run reaches a terminal state.
+  usePolling(fetchRun, 3000, isNonTerminal);
+
+  const handleContinueInThread = async () => {
+    setContinuing(true);
+    const { workspaceSlug, threadSlug, error } =
+      await ScheduledJobs.continueInThread(runId);
+
+    if (error || !workspaceSlug || !threadSlug) {
+      showToast(error || t("scheduledJobs.runDetail.threadFailed"), "error");
+      setContinuing(false);
+      return;
+    }
+
+    navigate(paths.workspace.thread(workspaceSlug, threadSlug));
+  };
+
+  const result = run?.result || {};
+
+  return (
+    <div className="w-screen h-screen overflow-hidden bg-theme-bg-container flex">
+      <Sidebar />
+      <div
+        style={{ height: isMobile ? "100%" : "calc(100% - 32px)" }}
+        className="relative md:ml-[2px] md:mr-[16px] md:my-[16px] md:rounded-[16px] bg-theme-bg-secondary w-full h-full overflow-y-scroll p-4 md:p-0"
+      >
+        <div className="flex flex-col w-full px-1 md:pl-6 md:pr-[50px] md:py-6 py-16">
+          {loading ? (
+            <p className="text-zinc-400 light:text-slate-600 text-sm">
+              {t("scheduledJobs.runDetail.loading")}
+            </p>
+          ) : !run ? (
+            <p className="text-zinc-400 light:text-slate-600 text-sm">
+              {t("scheduledJobs.runDetail.notFound")}
+            </p>
+          ) : (
+            <>
+              <RunHeader
+                t={t}
+                job={job}
+                run={run}
+                result={result}
+                continuing={continuing}
+                onBack={() => navigate(paths.settings.scheduledJobRuns(id))}
+                onContinueInThread={handleContinueInThread}
+              />
+
+              <div className="mt-6 space-y-4">
+                <PromptSection t={t} prompt={job?.prompt} />
+
+                {run.error && <ErrorSection t={t} error={run.error} />}
+
+                {result.thoughts?.length > 0 && (
+                  <AgentThoughtsSection t={t} result={result} />
+                )}
+
+                {result.toolCalls?.length > 0 && (
+                  <ToolCallsSection t={t} result={result} />
+                )}
+                {result.generatedFiles?.length > 0 && (
+                  <GeneratedFilesSection t={t} result={result} />
+                )}
+
+                {result.text && <FinalResponseSection t={t} result={result} />}
+
+                {result.metrics && Object.keys(result.metrics).length > 0 && (
+                  <MetricsSection t={t} metrics={result.metrics} />
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function RunHeader({
+  t,
+  job,
+  run,
+  result,
+  continuing,
+  onBack,
+  onContinueInThread,
+}) {
+  const statusLabels = {
+    completed: t("scheduledJobs.runDetail.status.completed"),
+    failed: t("scheduledJobs.runDetail.status.failed"),
+    timed_out: t("scheduledJobs.runDetail.status.timed_out"),
+    running: t("scheduledJobs.runDetail.status.running"),
+    queued: t("scheduledJobs.runDetail.status.queued"),
+  };
+  const statusLabel =
+    statusLabels[run.status] || run.status?.replace("_", " ") || "";
+  return (
+    <div className="w-full flex items-end justify-between gap-x-4 pb-6 border-white/10 light:border-zinc-300 border-b-2">
+      <div className="flex flex-col gap-y-2">
+        <button
+          type="button"
+          onClick={onBack}
+          className="border-none flex items-center gap-2 text-zinc-400 light:text-slate-600 hover:text-zinc-50 light:hover:text-slate-950 text-sm transition-colors w-fit"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          {t("scheduledJobs.runDetail.back")}
+        </button>
+        <p className="text-lg leading-7 font-semibold text-zinc-50 light:text-slate-950">
+          {t("scheduledJobs.runDetail.runHeading", {
+            name: job?.name || t("scheduledJobs.runDetail.unknownJob"),
+            id: run.id,
+          })}
+        </p>
+        <div className="flex items-center gap-2 text-xs">
+          <span
+            className={`${STATUS_COLORS[run.status] || "text-zinc-400 light:text-slate-600"}`}
+          >
+            {statusLabel}
+          </span>
+          <span className="text-zinc-400 light:text-slate-600">
+            {new Date(run.startedAt).toLocaleString()}
+          </span>
+          {result.duration && (
+            <span className="text-zinc-400 light:text-slate-600">
+              {t("scheduledJobs.runDetail.duration", {
+                seconds: (result.duration / 1000).toFixed(1),
+              })}
+            </span>
+          )}
+        </div>
+      </div>
+      {run.status === "completed" && (
+        <button
+          type="button"
+          onClick={onContinueInThread}
+          disabled={continuing}
+          className="border-none h-9 px-5 rounded-lg bg-zinc-50 text-zinc-950 light:bg-slate-900 light:text-white text-sm font-medium hover:bg-zinc-200 light:hover:bg-slate-800 transition-colors disabled:opacity-50 shrink-0"
+        >
+          {continuing
+            ? t("scheduledJobs.runDetail.creating")
+            : t("scheduledJobs.runDetail.continueInThread")}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function PromptSection({ t, prompt }) {
+  return (
+    <div className="border border-zinc-700 light:border-slate-400 rounded-lg p-[18px]">
+      <p className="text-sm font-medium text-white light:text-slate-950 uppercase tracking-[1.4px] mb-1">
+        {t("scheduledJobs.runDetail.sections.prompt")}
+      </p>
+      <p className="text-sm text-zinc-400 light:text-slate-600 whitespace-pre-wrap">
+        {prompt || "—"}
+      </p>
+    </div>
+  );
+}
+
+function ErrorSection({ t, error }) {
+  return (
+    <div className="border border-red-500/20 light:border-red-300 rounded-lg p-[18px] bg-red-500/5 light:bg-red-50">
+      <p className="text-sm font-medium text-red-400 light:text-red-600 uppercase tracking-[1.4px] mb-1">
+        {t("scheduledJobs.runDetail.sections.error")}
+      </p>
+      <p className="text-sm text-red-300 light:text-red-700">{error}</p>
+    </div>
+  );
+}
+
+function AgentThoughtsSection({ t, result }) {
+  return (
+    <CollapsibleSection
+      title={t("scheduledJobs.runDetail.sections.thinking", {
+        count: result.thoughts.length,
+      })}
+      icon={Brain}
+    >
+      <div className="space-y-2">
+        {result.thoughts.map((thought, i) => (
+          <div
+            key={i}
+            className="flex items-start gap-2 text-sm text-theme-text-secondary"
+          >
+            <span className="text-xs text-theme-text-secondary/50 mt-0.5 min-w-[20px]">
+              {i + 1}.
+            </span>
+            <span>{thought}</span>
+          </div>
+        ))}
+      </div>
+    </CollapsibleSection>
+  );
+}
+
+function ToolCallsSection({ t, result }) {
+  return (
+    <CollapsibleSection
+      title={t("scheduledJobs.runDetail.sections.toolCalls", {
+        count: result.toolCalls.length,
+      })}
+      icon={Wrench}
+    >
+      <div className="space-y-3">
+        {result.toolCalls.map((toolCall, i) => (
+          <ToolCallCard key={i} toolCall={toolCall} />
+        ))}
+      </div>
+    </CollapsibleSection>
+  );
+}
+
+function GeneratedFilesSection({ t, result }) {
+  return (
+    <CollapsibleSection
+      title={t("scheduledJobs.runDetail.sections.files", {
+        count: result.generatedFiles.length,
+      })}
+      icon={File}
+      defaultOpen={true}
+    >
+      <div className="space-y-2">
+        {result.generatedFiles.map((file, i) => (
+          <GeneratedFileCard key={i} file={file} />
+        ))}
+      </div>
+    </CollapsibleSection>
+  );
+}
+
+function FinalResponseSection({ t, result }) {
+  return (
+    <CollapsibleSection
+      title={t("scheduledJobs.runDetail.sections.response")}
+      icon={ChatText}
+      defaultOpen={true}
+    >
+      <div
+        className="text-sm text-zinc-50 light:text-slate-950 markdown"
+        dangerouslySetInnerHTML={{
+          __html: renderMarkdown(result.text),
+        }}
+      />
+    </CollapsibleSection>
+  );
+}
+function MetricsSection({ t, metrics }) {
+  return (
+    <div className="border border-zinc-700 light:border-slate-400 rounded-lg p-[18px]">
+      <p className="text-sm font-semibold text-zinc-400 light:text-slate-600 uppercase tracking-[1.4px] mb-1">
+        {t("scheduledJobs.runDetail.sections.metrics")}
+      </p>
+      <div className="flex gap-6 text-sm text-zinc-400 light:text-slate-600">
+        {metrics.prompt_tokens != null && (
+          <span>
+            {t("scheduledJobs.runDetail.metrics.promptTokens")}{" "}
+            <span className="text-zinc-50 light:text-slate-950">
+              {metrics.prompt_tokens}
+            </span>
+          </span>
+        )}
+        {metrics.completion_tokens != null && (
+          <span>
+            {t("scheduledJobs.runDetail.metrics.completionTokens")}{" "}
+            <span className="text-zinc-50 light:text-slate-950">
+              {metrics.completion_tokens}
+            </span>
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
